@@ -39,6 +39,54 @@ if (process.argv.includes('--featured-only')) {
   fs.writeFileSync(file, 'window.SEED=' + JSON.stringify(state) + ';\n');
   console.log('Updated the eight selected Hansinok previews; other media unchanged.'); process.exit(0);
 }
+// Green Wood 青林: added 2026-12-29 from its vendor folder in the resource library (outside the project folder).
+// Prices = its 2025 rate card (CNY) × the common BASIS quantities. It is a general rate card, not a quotation for this project. Not scored yet.
+// Task orders and videos in that folder are internal / too large and are never copied here.
+const GREENWOOD_ROOT = process.env.MMHUB_GREENWOOD_ROOT || path.resolve(ROOT, '../../../03R_Resources/R_Subcons/Rendering/Rendering Companies&Quotation/Green Wood_成都市青林图文设计有限公司');
+const GREENWOOD = {
+  id: 'v7_greenwood', fx: 0.185, portfolio: '效果图.pdf', quotation: '报价/报价2025.pdf',
+  cny: [['Master Aerial /img', 2, 8000], ['Node Aerial /img', 6, 6000], ['Eye-level /img', 3, 3000], ['Multimedia /min', BASIS.multimediaSec / 60, 3000], ['Animation /sec', BASIS.animationSec, 25000 / 60]],
+  order: [13, 9, 4, 3, 6, 12, 11, 7, 10, 8, 5, 1, 2], // PDF pages, large-scale aerials first
+};
+function syncGreenWood(state) {
+  const g = GREENWOOD, r2 = n => Math.round(n * 100) / 100, dir = path.join(PUB, 'media', 'greenwood');
+  fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+  // Gallery copies: the largest image of each page, max 2400 px. Needs Python with pypdf + Pillow (MMHUB_PYTHON).
+  const py = 'import sys,io\nfrom pypdf import PdfReader\nfrom PIL import Image\nfor i,p in enumerate(PdfReader(sys.argv[1]).pages):\n  d=max((x.data for x in p.images),key=len)\n  im=Image.open(io.BytesIO(d)).convert("RGB"); im.thumbnail((2400,2400)); im.save("%s/portfolio-%02d.jpg"%(sys.argv[2],i+1),quality=90,optimize=True)\n';
+  execFileSync(process.env.MMHUB_PYTHON || 'python3', ['-c', py, path.join(GREENWOOD_ROOT, g.portfolio), dir]);
+  const hd = 'media/greenwood/greenwood-portfolio-hd.pdf', quote = 'media/greenwood/greenwood-quotation-2025.pdf';
+  fs.copyFileSync(path.join(GREENWOOD_ROOT, g.portfolio), path.join(PUB, hd)); fs.copyFileSync(path.join(GREENWOOD_ROOT, g.quotation), path.join(PUB, quote));
+  const doc = (id, src, label) => ({ id, kind: 'link', src, orig: src, web: src, label, source: 'Vendor file' });
+  const media = [doc('gw_hd', hd, 'Green Wood Portfolio – HD (PDF, 30 MB)'), doc('gw_quote', quote, 'Green Wood Quotation 2025 (PDF)'), ...g.order.map((page, i) => {
+    const src = `media/greenwood/portfolio-${String(page).padStart(2, '0')}.jpg`;
+    return { id: 'gw_p' + page, kind: 'image', src, web: src, orig: `${hd}#page=${page}`, label: `Green Wood Portfolio ${String(i + 1).padStart(2, '0')}`, source: 'Vendor portfolio' };
+  })];
+  const items = g.cny.map(([label, qty, unit]) => ({ label, qty, unit: unit * g.fx, unitOrig: unit })), line = it => r2(it.qty * it.unit);
+  const price = r2(items.reduce((a, it) => a + line(it), 0)), anim = line(items[4]);
+  const v = { id: g.id, name: 'Green Wood 青林', quote: '2025 · Rate card (not project-specific)', currency: 'SGD', origCurrency: 'CNY', fx: g.fx, discount: 0, modelling: 'Not stated', modelBasis: '', prepay: 'Monthly payment',
+    source: 'Green Wood rate card 2025 (CNY)', price, gross: price, totalEx: r2(price - anim), anim15: anim, items,
+    notes: 'General 2025 rate card in CNY, not issued for this project: planning aerial ¥8,000, aerial ¥6,000, semi-aerial ¥4,500, eye-level ¥3,000, site plan ¥1,500 per image; D5 animation ¥25,000/min; multimedia ¥3,000/min; animation and multimedia at 1920 × 1080; tax not stated; revisions charged separately by percentage; monthly payment; client to provide complete 3D models, analysis drawings, narration text and site-context information',
+    timeline: 'Typically 7–10 days (general rate card)', revisions: 'Charged separately by percentage',
+    caveats: '2025 general rate card, to be reconfirmed for this project; tax and modelling not stated',
+    deliverables: `2 × Master Aerial · 6 × Node Aerial · 3 × Eye-level · ${BASIS.multimediaSec} s Multimedia · ${BASIS.animationSec} s Animation`,
+    company: 'Green Wood (Qinglin / TARKIN CG) 成都市青林图文设计有限公司', location: 'Chengdu, China', contact: '', email: '', wechat: 'www.tarkin-cg.com', keynotes: [
+      `Commercial: comparable budget S$${price.toLocaleString('en-SG', { minimumFractionDigits: 2 })} on the common comparison basis, calculated from its 2025 general rate card; a project-specific quotation has not been received.`,
+      'Submission: 13 portfolio renderings covering masterplan aerials, waterfront, mixed-use and architectural views.',
+      'Watch point: tax, modelling scope and revision percentages are not stated in the rate card.'].join('\n'),
+    media, cover: 'gw_p' + g.order[0] };
+  const at = state.vendors.findIndex(x => x.id === g.id); if (at < 0) state.vendors.push(v); else state.vendors[at] = v;
+  state.scores[g.id] = state.scores[g.id] || {};
+  const low = Math.min(...state.vendors.filter(x => x.price != null).map(x => x.price));
+  for (const x of state.vendors) if (x.price != null) x.vsLowest = x.price / low - 1;
+}
+// Adds / refreshes Green Wood only; other vendors' prices, scores and media are unchanged.
+if (process.argv.includes('--greenwood-only')) {
+  const file = path.join(PUB, 'data', 'seed.js');
+  const state = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^window\.SEED=/, '').trim().replace(/;$/, ''));
+  syncGreenWood(state); state.source.rev = Date.now();
+  fs.writeFileSync(file, 'window.SEED=' + JSON.stringify(state) + ';\n');
+  console.log('Updated Green Wood; other vendors unchanged.'); process.exit(0);
+}
 // Published copy follows the comparison basis; the original workbook/document totals remain unchanged.
 const PROJECT_SCOPE = `Scope: ${BASIS.multimediaSec}-s multimedia · 2 master aerials (480 km²) · 6 node aerials (3 nodes × 2) · 3 eye-level views · ${BASIS.animationSec}-s animation | Comparison basis updated 2026-11-26`;
 const OLD_ICON_COMMERCIAL = 'Commercial: the highest quotation received (¥215,290 incl. tax, about S$38.4k on the Ghana quantities); 30% advance, 70% before delivery.';
@@ -319,6 +367,7 @@ const url = f => '/files/' + path.relative(ROOT, f).split(path.sep).map(encodeUR
   st.quotationDefaults = QUOTATION_DEFAULTS; st.defaultCompare = DEFAULT_COMPARE.map(n => (st.vendors.find(x => P.sameVendor(x.name, n)) || {}).id).filter(Boolean);
   syncPublishedText(st);
   syncFeaturedImages(st);
+  syncGreenWood(st);
   st.source = { workbook: path.basename(WORKBOOK), built: new Date().toISOString().slice(0, 10), rev: Date.now() };
   fs.writeFileSync(path.join(PUB, 'data', 'seed.js'), 'window.SEED=' + JSON.stringify(st) + ';\n');
   console.log(st.vendors.map(v => `${v.name}: ${v.currency} ${v.price} | img ${v.media.filter(m => m.kind === 'image').length} vid ${v.media.filter(m => m.kind === 'video' || m.kind === 'embed').length} link ${v.media.filter(m => m.kind === 'link').length}`).join('\n'));
