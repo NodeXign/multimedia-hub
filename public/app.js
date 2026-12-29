@@ -69,7 +69,9 @@ const scoreLabel = (v, short) => { const o = overall(v); if (o.score == null) re
 const Q = window.MMQuotation, QKEY = 'mmhub.quotation.v1';
 let qDrafts = {}, qVendor, qStorageError = false;
 try { qDrafts = JSON.parse(localStorage.getItem(QKEY) || '{}'); if (!qDrafts || typeof qDrafts !== 'object' || Array.isArray(qDrafts)) qDrafts = {}; } catch (_) { qStorageError = true; }
-function qSource() { return (window.SEED?.vendors || []).find(v => v.id === qVendor) || vById(qVendor); }
+// Planner baseline: the published quotation, or the user's own quotation once its line items were edited.
+const qPick = id => { const own = vById(id); return own?.edits?.items ? own : (window.SEED?.vendors || []).find(v => v.id === id) || own; };
+function qSource() { return qPick(qVendor); }
 function qBase(v) {
   const defaults = window.SEED?.quotationDefaults?.[v.name];
   return defaults?.rows ? clone(defaults.rows) : Q.rows(v).map(r => ({ ...r, ...(defaults?.items?.[r.id] || {}) }));
@@ -123,7 +125,7 @@ const SKEY = 'mmhub.scenario.v1';
 const scen = { show: false, name: '' };
 try { const x = JSON.parse(localStorage.getItem(SKEY) || '{}'); if (x && typeof x === 'object') { scen.show = !!x.show; scen.name = String(x.name || '').slice(0, 80); } } catch (_) {}
 const scenSave = () => { try { localStorage.setItem(SKEY, JSON.stringify(scen)); } catch (_) {} };
-const qSrc = v => (window.SEED?.vendors || []).find(x => x.id === v.id) || v;
+const qSrc = v => qPick(v.id) || v;
 const qNum = n => n == null ? '—' : Number(Number(n).toPrecision(12)).toLocaleString('en-SG', { maximumFractionDigits: 2 });
 function qScen(v) { // planner draft if the vendor has one, otherwise its published baseline
   const s = qSrc(v), base = qBase(s), rows = qRows(s), t = Q.total(rows);
@@ -243,7 +245,9 @@ function renderDirectory() {
 }
 const recPill = v => v.rank === 1 ? '<span class="pill best">★ Best-suit recommendation</span>' : v.rank ? `<span class="pill good">Recommended #${v.rank}</span>` : '';
 const disc = v => v.gross != null && v.price != null && v.gross > v.price ? { amt: v.gross - v.price, pct: (1 - v.price / v.gross) * 100 } : null;
-const cmpHead = v => `<div class="${v.rank === 1 ? 'best' : ''}"><h3>${esc(v.name)}</h3><small>${esc(v.quote)}</small><div class="rowf" style="margin-top:6px">${recPill(v)}${v.recNote ? `<span class="pill warn">${esc(v.recNote)}</span>` : ''}</div></div>`;
+const cmpHead = v => `<div class="${v.rank === 1 ? 'best' : ''}"><h3>${esc(v.name)}</h3><small>${esc(v.quote)}</small><div class="rowf" style="margin-top:6px">${recPill(v)}${v.recNote ? `<span class="pill warn">${esc(v.recNote)}</span>` : ''}${edited(v) ? '<span class="pill warn noprint">Edited in this browser</span>' : ''}<button class="btn sm noprint" data-act="open-vendor" data-v="${v.id}">Edit price &amp; reasons</button></div></div>`;
+const edited = v => !!v.edits && Object.keys(v.edits).length > 0;
+const why = (v, c) => ((v.reasons || {})[c.id] || '').trim();
 function exportXlsx() {
   const vs = cmpVendors().length >= 2 ? cmpVendors() : [...S.vendors].sort(scoreOrder), pi = priceInfo(vs), rk = ranked(), R = [], row = (l, f) => R.push([l, ...vs.map(f)]), n1 = x => x == null ? '' : Math.round(x * 100) / 100;
   R.push([(S.project || {}).title || 'Vendor comparison']); R.push(['Exported', new Date().toISOString().slice(0, 10)]); R.push([]); R.push(['', ...vs.map(v => v.name)]);
@@ -257,9 +261,10 @@ function exportXlsx() {
   row('Key notes', v => knList(v).map(x => '• ' + x).join('\n'));
   row('Quote document total', v => v.docTotal != null ? `${v.origCurrency || ''} ${v.docTotal}` : ''); row('Deliverables', v => v.deliverables || '');
   for (const l of [...new Set(vs.flatMap(v => (v.items || []).map(i => i.label)))]) row('Unit price – ' + l, v => ((v.items || []).find(i => i.label === l) || {}).unit ?? '');
-  row('Modelling', v => v.modelling ?? ''); row('Scope caveats', v => v.caveats || ''); row('Timeline', v => v.timeline || ''); row('Revision rounds', v => v.revisions || ''); row('Prepayment', v => typeof v.prepay === 'number' ? Math.round(v.prepay * 100) + '%' : v.prepay || ''); row('Quotation terms', v => v.notes || '');
+  row('Price reason', v => v.priceReason || ''); row('Modelling', v => v.modelling ?? ''); row('Scope caveats', v => v.caveats || ''); row('Timeline', v => v.timeline || ''); row('Revision rounds', v => v.revisions || ''); row('Prepayment', v => typeof v.prepay === 'number' ? Math.round(v.prepay * 100) + '%' : v.prepay || ''); row('Quotation terms', v => v.notes || '');
   R.push([]); R.push(['EVALUATION (points)']);
   for (const g of groups()) { if (groups().length > 1) row(`${g.name} (weight ${gScore(vs[0], g).w})`, v => n1(gScore(v, g).score)); for (const c of gCrit(g)) row(`   ${c.name} (weight ${c.weight})`, v => { const r = crit(v, c); return r.pct == null ? 'Not rated' : n1(r.pct * c.weight); }); }
+  for (const c of S.criteria) if (vs.some(v => why(v, c))) row('Reason – ' + c.name, v => why(v, c));
   row('Overall score / 100', v => n1(overall(v).score)); row('Rank (all rated vendors)', v => rk.includes(v.id) ? rk.indexOf(v.id) + 1 : '');
   const A = [['Category', 'Criterion', 'Sub-item', 'Criterion weight %', 'Max points', ...S.vendors.map(v => v.name)]];
   for (const g of groups()) for (const c of gCrit(g)) for (const x of c.subs) A.push([g.name, c.name, x.name, c.weight, x.max, ...S.vendors.map(v => (S.scores[v.id] || {})[x.id] ?? '')]);
@@ -320,12 +325,13 @@ function renderCmpData() {
     scenRows(vs, row, grp) +
     row('Deliverables', v => esc(v.deliverables) || ns) +
     row('Unit Price', v => v.items && v.items.length ? `<ul class="items num">${v.items.map(it => `<li><span>${esc(it.label)}</span><span>${money(it.unit, v.currency)}${it.unitOrig != null && v.origCurrency && v.origCurrency !== v.currency ? ` <small>(${money(it.unitOrig, v.origCurrency)})</small>` : ''}</span></li>`).join('')}</ul>` : '<span class="mut">Not itemised</span>') +
+    (vs.some(v => (v.priceReason || '').trim()) ? row('Price reason', v => esc((v.priceReason || '').trim()).replace(/\n/g, '<br>') || '<span class="mut">—</span>') : '') +
     grp('Key notes') + row('Reviewer assessment', v => kn(v)) +
     grp('Delivery') + row('Timeline', v => esc(v.timeline) || ns) + row('Revision Rounds', v => esc(v.revisions) || ns) +
     row('Prepayment', v => v.prepay == null ? ns : typeof v.prepay === 'number' ? Math.round(v.prepay * 100) + '%' : esc(v.prepay)) +
     grp(`Evaluation ${S.scoringNote ? '(' + esc(S.scoringNote) + ' – editable)' : S.scoringSource === 'excel' ? '(criteria &amp; scores from workbook – editable)' : '(default criteria – editable)'}`) +
     groups().map(g => (groups().length > 1 ? row(`<b>${esc(g.name)}</b><br><small>Weight ${gScore(vs[0], g).w}%</small>`, v => { const r = gScore(v, g); return r.score == null ? '<span class="pill warn">Not Rated</span>' : `<b class="num">${fx1(r.score)}</b> / ${r.w}`; }, 'sub') : '') +
-      gCrit(g).map(c => row(`${esc(c.name)}<br><small>Weight ${c.weight}%</small>`, v => { const r = crit(v, c); return r.pct == null ? '<span class="pill warn">Not Rated</span>' : `<span class="num"><b>${fx1(r.got)}</b> / ${r.max}</span>${r.rated < r.total ? ' <span class="pill warn">partly rated</span>' : ''}<div class="meter"><i style="width:${Math.round(r.pct * 100)}%"></i></div>`; })).join('')).join('') +
+      gCrit(g).map(c => row(`${esc(c.name)}<br><small>Weight ${c.weight}%</small>`, v => { const r = crit(v, c), w = why(v, c) ? `<div class="why">${esc(why(v, c)).replace(/\n/g, '<br>')}</div>` : ''; return (r.pct == null ? '<span class="pill warn">Not Rated</span>' : `<span class="num"><b>${fx1(r.got)}</b> / ${r.max}</span>${r.rated < r.total ? ' <span class="pill warn">partly rated</span>' : ''}<div class="meter"><i style="width:${Math.round(r.pct * 100)}%"></i></div>`) + w; })).join('')).join('') +
     row('<b>Overall Score</b>', v => `<div class="big">${scoreLabel(v)}</div>${rk.includes(v.id) ? `<small>Rank ${rk.indexOf(v.id) + 1} of ${rk.length} rated vendors</small>` : ''}`) +
     (weightsOk() ? '' : `<div class="crow"><div class="lbl"></div><div style="grid-column:2/-1"><span class="pill warn">Weights total ${wsum()}% – must equal 100%. Overall scores are provisional.</span></div></div>`);
 }
@@ -358,14 +364,69 @@ function mediaItem(m, v) {
       : `<select data-assign="${m.id}"><option value="">Assign to vendor…</option>${S.vendors.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select>`}
       <a class="btn sm" href="${esc(orig(m))}" target="_blank" rel="noopener">Open</a></div></div></div>`;
 }
+// Quotation editor: line items, total, price reason. Amounts typed in the vendor's own currency are converted at the vendor's rate.
+const UNITS = { img: 'per image', min: 'per minute', sec: 'per second', lot: 'lump sum' };
+const itUnit = it => (/\/(\w+)\s*$/.exec(it.label) || [])[1] || 'img', itName = it => it.label.replace(/\s*\/\w+\s*$/, '');
+const foreign = v => !!v.origCurrency && v.origCurrency !== v.currency && v.fx > 0;
+const itNum = x => x == null ? '' : Q.round(x);
+const itLine = it => Q.valid(it.qty) && Q.valid(it.unit) ? money(Q.round(it.qty * it.unit)) : '—';
+function totalHint(v) { if (!(v.items || []).length) return ''; const sum = Q.reprice(clone(v)).price; return v.price === sum ? 'Total = sum of the lines above.' : `Total was typed by hand; the lines add up to ${money(sum, v.currency)}. Changing a line recalculates the total.`; }
+function quoteEditor(v) {
+  const n = (k, i, val, l) => `<input type="number" min="0" step="any" value="${itNum(val)}" data-it="${k}" data-i="${i}" data-v="${v.id}" aria-label="${l}">`;
+  const t = (k, l, val, ph = '') => `<label for="f_${k}">${l}</label><input id="f_${k}" type="text" value="${esc(val ?? '')}" placeholder="${ph}" data-f="${k}" data-v="${v.id}">`;
+  return `<div class="panel" id="quoteEd"><div class="rowf" style="justify-content:space-between"><h3 style="margin:0">Quotation</h3>${edited(v) ? `<button class="btn sm" data-act="restore-vendor" data-v="${v.id}">Restore published quotation</button>` : ''}</div>
+    <div class="cmp-scroll"><table class="qed"><thead><tr><th>Item</th><th>Unit</th><th>Qty</th>${foreign(v) ? `<th>Rate (${esc(v.origCurrency)})</th>` : ''}<th>Rate (${esc(v.currency)})</th><th>Line total</th><th></th></tr></thead><tbody>
+    ${(v.items || []).map((it, i) => `<tr><td><input type="text" value="${esc(itName(it))}" data-it="name" data-i="${i}" data-v="${v.id}" aria-label="Item name"></td><td><select data-it="per" data-i="${i}" data-v="${v.id}" aria-label="Unit">${Object.entries(UNITS).map(([k, l]) => `<option value="${k}" ${k === itUnit(it) ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td>${n('qty', i, it.qty, 'Quantity')}</td>${foreign(v) ? `<td>${n('unitOrig', i, it.unitOrig, 'Rate ' + esc(v.origCurrency))}</td>` : ''}<td>${n('unit', i, it.unit, 'Rate ' + esc(v.currency))}</td><td class="num" data-itl="${i}">${itLine(it)}</td><td><button class="btn sm" data-act="it-del" data-v="${v.id}" data-i="${i}" aria-label="Remove line">✕</button></td></tr>`).join('')}</tbody></table></div>
+    <div class="rowf" style="margin:10px 0 14px"><button class="btn sm" data-act="it-add" data-v="${v.id}">＋ Add line</button><small id="totHint">${totalHint(v)}</small></div>
+    <div class="frm"><label for="f_price">Total price</label><input id="f_price" type="number" min="0" step="any" value="${v.price ?? ''}" data-f="price" data-v="${v.id}">
+      <label for="f_gross">Before discount</label><input id="f_gross" type="number" min="0" step="any" value="${v.gross ?? ''}" data-f="gross" data-v="${v.id}">
+      <label for="f_priceReason">Price reason<br><small>shown in Compare, PDF and Excel</small></label><textarea id="f_priceReason" data-f="priceReason" data-v="${v.id}" placeholder="e.g. Negotiated rate; scope reduced to 4 node aerials">${esc(v.priceReason || '')}</textarea>
+      ${t('quote', 'Quotation label', v.quote, 'e.g. 2026-12-29 · Custom quotation')}${t('currency', 'Currency', v.currency)}${foreign(v) ? `<label for="f_fx">Rate ${esc(v.origCurrency)} → ${esc(v.currency)}</label><input id="f_fx" type="number" min="0" step="any" value="${v.fx}" data-f="fx" data-v="${v.id}">` : ''}
+      ${t('modelling', 'Modelling', v.modelling, 'amount or text')}${t('prepay', 'Prepayment', typeof v.prepay === 'number' ? Math.round(v.prepay * 100) + '%' : v.prepay, 'e.g. 30%')}${t('deliverables', 'Deliverables', v.deliverables)}${t('timeline', 'Timeline', v.timeline)}${t('revisions', 'Revision rounds', v.revisions)}${t('caveats', 'Caveats', v.caveats)}</div></div>`;
+}
+function reasonEditor(v) {
+  return `<div class="panel"><div class="rowf" style="justify-content:space-between"><h3 style="margin:0">Score reasons</h3><button class="btn sm" data-act="open-scores">Edit scores</button></div><p class="mut" style="margin:6px 0 10px">Optional. Shown under each score in Compare, PDF and Excel.</p><div class="frm">${S.criteria.map(c => { const r = crit(v, c); return `<label for="r_${c.id}">${esc(c.name)}<br><small>${r.pct == null ? 'Not rated' : fx1(r.got) + ' / ' + r.max}</small></label><textarea id="r_${c.id}" class="short" data-why="${c.id}" data-v="${v.id}">${esc((v.reasons || {})[c.id] || '')}</textarea>`; }).join('')}</div></div>`;
+}
+// Remember which published fields were changed on purpose, so a later release does not overwrite them.
+const mark = (v, ...ks) => { if (!(window.SEED?.vendors || []).some(x => x.id === v.id)) return; v.edits = v.edits || {}; ks.forEach(k => { v.edits[k] = true; }); };
+function repriced(v, scope) { Q.reprice(v, scope); mark(v, 'items', 'price', 'gross', 'totalEx', 'anim15', ...(scope ? ['deliverables'] : [])); }
+function syncQuoteEd(v) { // update amounts in place so the field being typed in keeps its focus
+  const put = (id, x) => { const el = $(id); if (el && el !== document.activeElement) el.value = x ?? ''; };
+  put('#f_price', v.price); put('#f_gross', v.gross); put('#f_deliverables', v.deliverables); if ($('#totHint')) $('#totHint').textContent = totalHint(v);
+  (v.items || []).forEach((it, i) => { const c = document.querySelector(`[data-itl="${i}"]`); if (c) c.textContent = itLine(it); for (const k of ['qty', 'unit', 'unitOrig']) { const el = document.querySelector(`[data-it="${k}"][data-i="${i}"]`); if (el && el !== document.activeElement) el.value = itNum(it[k]); } });
+}
+function editItem(t) {
+  const v = vById(t.dataset.v), it = v.items[+t.dataset.i], k = t.dataset.it;
+  if (k === 'name' || k === 'per') { const name = (k === 'name' ? t.value.trim() : itName(it)) || 'Item'; it.label = `${name} /${k === 'per' ? t.value : itUnit(it)}`; }
+  else {
+    const x = t.value.trim() === '' ? null : +t.value; if (t.validity.badInput || (x !== null && !Q.valid(x))) { t.setCustomValidity('Enter a number of 0 or more.'); t.reportValidity(); return; } t.setCustomValidity('');
+    it[k] = x; if (k === 'unitOrig') it.unit = x == null ? null : x * v.fx; if (k === 'unit') it.unitOrig = x == null ? null : foreign(v) ? x / v.fx : x;
+  }
+  repriced(v, k !== 'unit' && k !== 'unitOrig'); save(); syncQuoteEd(v); refreshData();
+}
+function editField(t) {
+  const v = vById(t.dataset.v), k = t.dataset.f, old = v.price; let x = t.type === 'number' ? (t.value === '' ? null : +t.value) : t.value;
+  if (['price', 'gross', 'fx'].includes(k) && x !== null && !Q.valid(x)) { t.value = v[k] ?? ''; return; }
+  if (k === 'fx' && !(x > 0)) { t.value = v.fx; return; }
+  if (k === 'modelling' && x.trim() !== '' && Q.valid(+x)) x = +x;
+  if (k === 'prepay') { const m = /^\s*(\d+(?:\.\d+)?)\s*%\s*$/.exec(x); x = m ? +m[1] / 100 : x.trim() || null; }
+  const had = v.modelling; v[k] = x;
+  if (window.MMPublishedState.fields.includes(k)) mark(v, k);
+  if (k === 'price' && (v.gross == null || v.gross === old)) { v.gross = x; mark(v, 'gross'); }
+  if (k === 'fx') { for (const it of v.items || []) if (it.unitOrig != null) it.unit = it.unitOrig * x; repriced(v); }
+  if (k === 'modelling' && (v.items || []).length && (typeof x === 'number' || typeof had === 'number')) repriced(v);
+  save(); syncQuoteEd(v); refreshData(); renderCompare();
+}
+const redraw = () => { const y = $('#modal .ov')?.scrollTop || 0; renderModal(); const o = $('#modal .ov'); if (o) o.scrollTop = y; };
 function modalVendor(v) {
   const f = (k, l, type = 'text') => `<label for="f_${k}">${l}</label><input id="f_${k}" type="${type}" ${type === 'number' ? 'step="any"' : ''} value="${esc(v[k] ?? '')}" data-f="${k}" data-v="${v.id}">`;
   return `<div class="ov" data-act="close-ov"><div class="dlg narrow"><div class="dhead"><h2>Edit vendor</h2><span class="rowf"><button class="btn" data-act="del-vendor" data-v="${v.id}">Delete vendor</button><button class="btn primary" data-act="close">Done</button></span></div>
-    <div class="panel"><div class="frm">${f('name', 'Vendor name')}${f('price', 'Price (total)', 'number')}${f('currency', 'Currency')}${f('deliverables', 'Deliverables')}${f('timeline', 'Timeline')}${f('revisions', 'Revision rounds')}${f('rank', 'Recommendation rank', 'number')}${f('recNote', 'Recommendation note')}
+    ${quoteEditor(v)}${reasonEditor(v)}
+    <div class="panel"><div class="frm">${f('name', 'Vendor name')}${f('rank', 'Recommendation rank', 'number')}${f('recNote', 'Recommendation note')}
       <label for="f_keynotes">Key notes<br><small>one point per line</small></label><textarea id="f_keynotes" style="min-height:150px" data-f="keynotes" data-v="${v.id}">${esc(v.keynotes || '')}</textarea>
       <label for="f_notes">Quotation terms</label><textarea id="f_notes" data-f="notes" data-v="${v.id}">${esc(v.notes)}</textarea></div>
       <h3 style="margin-top:14px">Directory details</h3><div class="frm">${f('company', 'Company (full name)')}${f('location', 'Location')}${f('contact', 'Contact person')}${f('email', 'Email')}${f('wechat', 'WeChat / other contact')}</div>
-      <small>Edits are saved in this browser only; the source Excel file is never modified.</small></div>
+      <small>Edits are saved in this browser only: other people opening the website do not see them, and the source Excel file is never modified. Prices and reasons edited here are kept when the website is updated.</small></div>
     <div class="panel"><h3>Add portfolio media</h3><div class="rowf"><label class="btn sm primary">Add images / videos<input type="file" hidden multiple accept="image/*,video/*" data-add="${v.id}"></label>
       <input type="url" id="newUrl" placeholder="Video URL (YouTube, Drive, Vimeo, .mp4…)" style="flex:1;min-width:240px"><button class="btn sm" data-act="add-url" data-v="${v.id}">Add link</button></div></div>
     <div class="panel"><h3>Media (${v.media.length})</h3><div class="mlist">${v.media.map(m => mediaItem(m, v)).join('') || '<span class="mut">No media yet.</span>'}</div></div></div></div>`;
@@ -436,6 +497,9 @@ const ACT = {
   'open-import': () => { ui.modal = { type: 'import' }; renderModal(); },
   'open-scores': () => { ui.modal = { type: 'scores' }; renderModal(); },
   'open-vendor': d => { ui.modal = { type: 'vendor', v: d.v }; renderModal(); },
+  'it-add': d => { const v = vById(d.v); (v.items = v.items || []).push({ label: 'New item /img', qty: 1, unit: null, unitOrig: null }); repriced(v, true); save(); redraw(); refreshData(); },
+  'it-del': (d, e) => { if (!sure(e)) return; const v = vById(d.v); v.items.splice(+d.i, 1); repriced(v, true); save(); redraw(); refreshData(); },
+  'restore-vendor': (d, e) => { if (!sure(e)) return; const v = vById(d.v), sv = window.SEED.vendors.find(x => x.id === d.v); for (const k of Object.keys(v.edits || {})) { if (sv[k] === undefined) delete v[k]; else v[k] = clone(sv[k]); } delete v.edits; save(); redraw(); refreshData(); renderCompare(); },
   close: () => { ui.modal = null; renderAll(); },
   'export-pdf': async () => { if (cmpVendors().length < 2) return; await buildPrint(); window.print(); },
   'export-xlsx': () => { exportXlsx(); },
@@ -478,7 +542,9 @@ document.addEventListener('change', async e => {
     else if (t.dataset.ml) { const m = mById(t.dataset.ml); if (m && t.value.trim()) { m.label = t.value.trim(); save(); renderGallery(); renderVideos(); renderCompare(); } }
     else if (t.dataset.act === 'sel') { t.checked ? ui.sel.add(t.dataset.v) : ui.sel.delete(t.dataset.v); renderGallery(); renderCompare(); }
     else if (t.dataset.s) { const x = (S.scores[t.dataset.v] || {})[t.dataset.s]; t.value = x == null ? '' : x; }
-    else if (t.dataset.f) { const v = vById(t.dataset.v); v[t.dataset.f] = t.type === 'number' ? (t.value === '' ? null : +t.value) : t.value; save(); refreshData(); renderCompare(); }
+    else if (t.dataset.f) editField(t);
+    else if (t.dataset.it) editItem(t);
+    else if (t.dataset.why) { const v = vById(t.dataset.v); (v.reasons = v.reasons || {})[t.dataset.why] = t.value.trim(); save(); renderCompare(); }
     else if (t.dataset.add) { await addFiles(vById(t.dataset.add), t.files); renderAll(); }
     else if (t.dataset.replace) { const v = vById(t.dataset.v), f = t.files[0]; if (!f) return; const before = v.media.length; if (await addFiles(v, [f])) { const neu = v.media.pop(), i = v.media.findIndex(m => m.id === t.dataset.replace); if (v.cover === t.dataset.replace) v.cover = neu.kind === 'image' ? neu.id : null; v.media.splice(i, 1, neu); save(); await gc(); } renderAll(); }
     else if (t.dataset.assign) { const v = vById(t.value), i = S.unassigned.findIndex(m => m.id === t.dataset.assign); if (!v || i < 0) return; const m = S.unassigned.splice(i, 1)[0]; m.source += ' (manually assigned)'; v.media.push(m); if (!v.cover && m.kind === 'image') v.cover = m.id; save(); renderAll(); }

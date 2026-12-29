@@ -70,7 +70,7 @@ function syncGreenWood(state) {
     caveats: '2025 general rate card, to be reconfirmed for this project; tax and modelling not stated',
     deliverables: `2 × Master Aerial · 6 × Node Aerial · 3 × Eye-level · ${BASIS.multimediaSec} s Multimedia · ${BASIS.animationSec} s Animation`,
     company: 'Green Wood (Qinglin / TARKIN CG) 成都市青林图文设计有限公司', location: 'Chengdu, China', contact: '', email: '', wechat: 'www.tarkin-cg.com', keynotes: [
-      `Commercial: comparable budget S$${price.toLocaleString('en-SG', { minimumFractionDigits: 2 })} on the common comparison basis, calculated from its 2025 general rate card; a project-specific quotation has not been received.`,
+      'Commercial: priced on the common comparison basis from its 2025 general rate card; a project-specific quotation has not been received.',
       'Submission: 13 portfolio renderings covering masterplan aerials, waterfront, mixed-use and architectural views.',
       'Watch point: tax, modelling scope and revision percentages are not stated in the rate card.'].join('\n'),
     media, cover: 'gw_p' + g.order[0] };

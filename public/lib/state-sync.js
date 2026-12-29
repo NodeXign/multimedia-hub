@@ -20,14 +20,15 @@
       const v = next.vendors.find(v => v.id === sv.id);
       if (!v) { next.vendors.push(copy(sv)); }
       else {
-        for (const k of fields) { if (sv[k] === undefined) delete v[k]; else v[k] = copy(sv[k]); }
+        // Fields the user changed on purpose in Edit vendor (v.edits) survive new releases; everything else follows the published data.
+        for (const k of fields) { if (v.edits && v.edits[k]) continue; if (sv[k] === undefined) delete v[k]; else v[k] = copy(sv[k]); }
       }
       next.scores[sv.id] = copy(seed.scores[sv.id] || {});
     }
     next.publishedSignature = stamp;
     return { state: next, changed: true };
   }
-  const api = { sync, signature };
+  const api = { sync, signature, fields };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MMPublishedState = api;
 })(typeof window !== 'undefined' ? window : globalThis);
